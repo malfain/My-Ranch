@@ -17,7 +17,7 @@ Kalau MacBook hilang, kirim perintah dari HP untuk melihat lokasinya, memotret p
 
 Saat instalasi akan muncul pertanyaan izin lokasi untuk **MacTrackerLocator**. Klik **Allow**. Izin ini yang membuat lokasi akurat.
 
-Opsional, untuk foto webcam: `brew install imagesnap`. Kalau macOS meminta izin Kamera atau Screen Recording, izinkan.
+Juga akan muncul pertanyaan izin **Kamera** untuk **MacTrackerCamera**. Klik **OK / Allow**. Foto tes akan dikirim ke HP kamu. Tidak perlu Homebrew.
 
 ### Update ke versi baru
 ```bash
@@ -39,11 +39,13 @@ Pilih **Y** untuk memakai bot lama.
 | `/aman` | Matikan mode hilang |
 | `/status` | Status baterai, Wi-Fi, mode |
 
-Bot otomatis mengirim lokasi ke HP kamu, tanpa perlu diminta, setiap kali:
+Bot otomatis mengirim **lokasi + foto webcam** ke HP kamu, tanpa perlu diminta, setiap kali:
 - MacBook menyala atau login
 - MacBook bangun dari sleep (layar dibuka)
 - MacBook kembali online setelah sempat tanpa internet
 - MacBook pindah ke jaringan Wi-Fi lain
+
+Lampu kamera akan menyala sebentar saat foto diambil. Kalau tidak mau foto di laporan otomatis, tambahkan `PHOTO_ON_EVENT=0` ke `~/Library/Application Support/MacTracker/config`.
 
 ## Keamanan
 - Bot hanya merespons akun Telegram kamu (chat ID yang tercatat saat instalasi). Pesan dari orang lain diabaikan.

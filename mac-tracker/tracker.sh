@@ -121,17 +121,30 @@ Peta: https://maps.google.com/?q=$lat,$lon"
   [ -n "$lat" ] && send_location "$lat" "$lon"
 }
 
+CAMERA_APP="$CONFIG_DIR/MacTrackerCamera.app"
+PHOTO_ON_EVENT="${PHOTO_ON_EVENT:-1}"   # 1 = sertakan foto webcam di setiap laporan otomatis
+
 take_webcam() {
-  local f="$CONFIG_DIR/webcam.jpg" bin
-  rm -f "$f"
-  for bin in imagesnap /opt/homebrew/bin/imagesnap /usr/local/bin/imagesnap; do
-    if command -v "$bin" >/dev/null 2>&1; then
-      "$bin" -q -w 1.5 "$f" >/dev/null 2>&1
-      break
-    fi
-  done
-  if [ -s "$f" ]; then send_photo "$f" "📷 Webcam $DEVICE_NAME $(date '+%H:%M:%S')"
-  else send "⚠️ Foto webcam gagal. Pastikan 'imagesnap' terpasang (brew install imagesnap) dan izin Kamera diberikan."
+  local f="$CONFIG_DIR/webcam.jpg" st="$CONFIG_DIR/photo.status" res="" bin
+  rm -f "$f" "$st"
+  if [ -d "$CAMERA_APP" ]; then
+    open -g -n "$CAMERA_APP" --args --photo "$f" --status "$st" --timeout 20 2>/dev/null
+    for _ in $(seq 1 30); do [ -s "$st" ] && break; sleep 1; done
+    res="$(cat "$st" 2>/dev/null)"; rm -f "$st"
+  else
+    for bin in imagesnap /opt/homebrew/bin/imagesnap /usr/local/bin/imagesnap; do
+      if command -v "$bin" >/dev/null 2>&1; then "$bin" -q -w 1.5 "$f" >/dev/null 2>&1 && res=OK; break; fi
+    done
+  fi
+  if [ "$res" = "OK" ] && [ -s "$f" ]; then
+    send_photo "$f" "📷 Webcam $DEVICE_NAME $(date '+%H:%M:%S')"
+  else
+    case "$res" in
+      "ERR permission_denied") res="izin Kamera untuk MacTrackerCamera belum diberikan (System Settings → Privacy & Security → Camera)";;
+      "ERR camera_busy") res="kamera sedang dipakai aplikasi lain";;
+      "") res="helper kamera tidak merespons / belum terpasang (jalankan ulang install.sh)";;
+    esac
+    send "⚠️ Foto webcam gagal: $res"
   fi
   rm -f "$f"
 }
@@ -237,7 +250,7 @@ main() {
   [ -n "$last" ] && offset=$((last + 1))
 
   report_location "MacBook menyala / online"
-  lost_mode && take_webcam
+  { [ "$PHOTO_ON_EVENT" = 1 ] || lost_mode; } && take_webcam
   local next_lost=$(( $(date +%s) + LOST_INTERVAL ))
   local last_tick net net_now offline=0 reason
   last_tick=$(date +%s); net="$(net_signature)"
@@ -262,7 +275,7 @@ main() {
     if [ -n "$reason" ]; then
       log "$reason"
       report_location "$reason"
-      lost_mode && take_webcam
+      { [ "$PHOTO_ON_EVENT" = 1 ] || lost_mode; } && take_webcam
     fi
 
     lines="$(parse_updates "$resp")"

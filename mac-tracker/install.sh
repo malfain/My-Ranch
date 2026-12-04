@@ -67,38 +67,51 @@ if ! xcode-select -p >/dev/null 2>&1; then
   xcode-select --install 2>/dev/null || true
   exit 1
 fi
+# build_helper <NamaApp> <file.swift> <bundle-id> <kunci-izin-Info.plist...>
 # Bangun ulang HANYA jika kode helper berubah. Membangun ulang mengubah tanda tangan
-# aplikasi, dan macOS lalu menganggap izin lokasi lama tidak berlaku.
-SRC_HASH="$(shasum -a 256 "$SRC/locator/main.swift" | cut -d' ' -f1)"
-OLD_HASH="$(cat "$DIR/locator.sha256" 2>/dev/null)"
-if [ -x "$APP/Contents/MacOS/MacTrackerLocator" ] && { [ -z "$OLD_HASH" ] || [ "$OLD_HASH" = "$SRC_HASH" ]; }; then
-echo "Helper lokasi sudah terpasang dan tidak berubah — izin lokasi tetap berlaku."
-else
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
-swiftc -O "$SRC/locator/main.swift" -o "$APP/Contents/MacOS/MacTrackerLocator"
-cat > "$APP/Contents/Info.plist" <<IP
+# aplikasi, dan macOS lalu menganggap izin (lokasi/kamera) lama tidak berlaku.
+build_helper() {
+  local name="$1" src="$2" bid="$3"; shift 3
+  local app="$DIR/$name.app" hashfile new_hash old_hash keys="" k
+  hashfile="$DIR/$(echo "$name" | sed 's/^MacTracker//' | tr '[:upper:]' '[:lower:]').sha256"
+  new_hash="$(shasum -a 256 "$src" | cut -d' ' -f1)"
+  old_hash="$(cat "$hashfile" 2>/dev/null)"
+  if [ -x "$app/Contents/MacOS/$name" ] && { [ -z "$old_hash" ] || [ "$old_hash" = "$new_hash" ]; }; then
+    echo "$name sudah terpasang dan tidak berubah — izinnya tetap berlaku."
+    echo "$new_hash" > "$hashfile"
+    return
+  fi
+  echo "Membangun $name..."
+  rm -rf "$app"
+  mkdir -p "$app/Contents/MacOS"
+  swiftc -O "$src" -o "$app/Contents/MacOS/$name"
+  for k in "$@"; do
+    keys="$keys  <key>$k</key><string>Mac Tracker memakai ini untuk mengirim lokasi/foto MacBook ke HP pemilik jika hilang.</string>
+"
+  done
+  cat > "$app/Contents/Info.plist" <<IP
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>com.mactracker.locator</string>
-  <key>CFBundleName</key><string>MacTrackerLocator</string>
-  <key>CFBundleExecutable</key><string>MacTrackerLocator</string>
+  <key>CFBundleIdentifier</key><string>$bid</string>
+  <key>CFBundleName</key><string>$name</string>
+  <key>CFBundleExecutable</key><string>$name</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSLocationUsageDescription</key><string>Mac Tracker memakai lokasi untuk mengirim posisi MacBook ke HP pemilik jika hilang.</string>
-  <key>NSLocationWhenInUseUsageDescription</key><string>Mac Tracker memakai lokasi untuk mengirim posisi MacBook ke HP pemilik jika hilang.</string>
-  <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>Mac Tracker memakai lokasi untuk mengirim posisi MacBook ke HP pemilik jika hilang.</string>
-</dict>
+$keys</dict>
 </plist>
 IP
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
-fi
-echo "$SRC_HASH" > "$DIR/locator.sha256"
+  codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true
+  echo "$new_hash" > "$hashfile"
+}
+
+build_helper MacTrackerLocator "$SRC/locator/main.swift" com.mactracker.locator \
+  NSLocationUsageDescription NSLocationWhenInUseUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription
+build_helper MacTrackerCamera "$SRC/camera/main.swift" com.mactracker.camera NSCameraUsageDescription
 
 echo
 echo ">>> Mengecek lokasi akurat. Jika muncul pertanyaan izin lokasi untuk 'MacTrackerLocator', klik ALLOW."
@@ -120,6 +133,23 @@ case "$RES" in
 esac
 cp "$SRC/tracker.sh" "$DIR/tracker.sh"
 chmod 700 "$DIR/tracker.sh"
+
+echo
+echo ">>> Mengecek kamera. Jika muncul pertanyaan izin Kamera untuk 'MacTrackerCamera', klik ALLOW / OK."
+rm -f "$DIR/test.jpg" "$DIR/photo.status"
+open -n "$DIR/MacTrackerCamera.app" --args --photo "$DIR/test.jpg" --status "$DIR/photo.status" --timeout 90
+for _ in $(seq 1 100); do [ -s "$DIR/photo.status" ] && break; sleep 1; done
+CAM="$(cat "$DIR/photo.status" 2>/dev/null)"; rm -f "$DIR/photo.status"
+if [ "$CAM" = "OK" ] && [ -s "$DIR/test.jpg" ]; then
+  echo "✅ Kamera berhasil."
+  curl -sS "https://api.telegram.org/bot$(. "$DIR/config"; echo "$BOT_TOKEN")/sendPhoto" \
+    -F "chat_id=$(. "$DIR/config"; echo "$CHAT_ID")" -F "photo=@$DIR/test.jpg" \
+    --form-string "caption=📷 Tes kamera Mac Tracker berhasil" >/dev/null || true
+else
+  echo "⚠️  Kamera belum berhasil (${CAM:-tidak merespons}). Buka System Settings → Privacy & Security → Camera,"
+  echo "    nyalakan MacTrackerCamera, lalu jalankan ./install.sh lagi."
+fi
+rm -f "$DIR/test.jpg"
 
 mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$PLIST" <<PL
@@ -147,6 +177,4 @@ echo
 echo "✅ Selesai! Agen berjalan dan akan otomatis menyala tiap kali kamu login."
 echo "   Cek HP kamu: bot akan mengirim lokasi. Ketik /help di bot untuk daftar perintah."
 echo
-echo "Opsional:"
-echo " - Foto webcam: brew install imagesnap"
-echo " - Izinkan 'bash' di System Settings → Privacy & Security → Camera & Screen Recording jika diminta."
+echo "Opsional: untuk /layar (screenshot), izinkan 'bash' di System Settings → Privacy & Security → Screen Recording jika diminta."
