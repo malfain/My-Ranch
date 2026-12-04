@@ -39,7 +39,11 @@ Pilih **Y** untuk memakai bot lama.
 | `/aman` | Matikan mode hilang |
 | `/status` | Status baterai, Wi-Fi, mode |
 
-Setiap kali MacBook menyala dan tersambung internet, bot otomatis mengirim notifikasi beserta lokasinya.
+Bot otomatis mengirim lokasi ke HP kamu, tanpa perlu diminta, setiap kali:
+- MacBook menyala atau login
+- MacBook bangun dari sleep (layar dibuka)
+- MacBook kembali online setelah sempat tanpa internet
+- MacBook pindah ke jaringan Wi-Fi lain
 
 ## Keamanan
 - Bot hanya merespons akun Telegram kamu (chat ID yang tercatat saat instalasi). Pesan dari orang lain diabaikan.
@@ -49,7 +53,7 @@ Setiap kali MacBook menyala dan tersambung internet, bot otomatis mengirim notif
 - **Lokasi akurat** diambil dari Location Services macOS, yang menghitung posisi dari jaringan Wi-Fi di sekitar (seperti Find My), dengan akurasi sekitar 10–50 m. MacBook tidak punya chip GPS.
   Syaratnya: **Wi-Fi menyala** (tidak harus tersambung), Location Services aktif, dan MacTrackerLocator diizinkan.
 - Kalau syarat itu tidak terpenuhi, tracker kembali memakai **lokasi dari IP** yang bisa meleset beberapa km. Pesan di Telegram selalu menyebut sumber lokasi dan alasannya.
-- Agen hanya bekerja saat Mac **menyala, sudah login, dan tersambung internet**. Kalau Mac di-reset atau di-install ulang, agen ikut hilang.
+- Agen hanya bekerja saat Mac **menyala, ada user yang login (termasuk saat layar terkunci), dan tersambung internet**. Setelah restart, agen baru berjalan setelah seseorang login. Kalau Mac di-reset atau di-install ulang, agen ikut hilang.
 - Karena itu, **tetap nyalakan Find My Mac** (System Settings → Apple ID → iCloud → Find My). Find My tetap bisa melacak Mac saat sleep atau offline dan mengunci Mac dengan Activation Lock. Mac Tracker melengkapi Find My, bukan menggantikannya.
 
 ## Hapus

@@ -168,6 +168,11 @@ lock_screen() {
   send "🔒 Layar dimatikan. Mac terkunci jika 'Require password' di Lock Screen diatur ke 'Immediately'."
 }
 
+# Sidik jaringan: nama Wi-Fi + gateway default. Berubah = Mac pindah jaringan.
+net_signature() {
+  echo "$(wifi_name)|$(route -n get default 2>/dev/null | awk '/gateway:/{print $2}')"
+}
+
 lost_mode() { [ "$(cat "$STATE_FILE" 2>/dev/null)" = "lost" ]; }
 
 HELP="🛰️ Mac Tracker — $DEVICE_NAME
@@ -221,10 +226,28 @@ main() {
   report_location "MacBook menyala / online"
   lost_mode && take_webcam
   local next_lost=$(( $(date +%s) + LOST_INTERVAL ))
+  local last_tick net net_now offline=0 reason
+  last_tick=$(date +%s); net="$(net_signature)"
 
   while true; do
     local resp lines uid chat text
-    resp="$(tg getUpdates -d "offset=$offset" -d timeout=50)" || { sleep 10; continue; }
+    if ! resp="$(tg getUpdates -d "offset=$offset" -d timeout=50)" || [ "${resp#*\"ok\":true}" = "$resp" ]; then
+      offline=1; sleep 10; continue
+    fi
+
+    # Deteksi kejadian penting: bangun dari sleep, kembali online, pindah jaringan
+    reason=""
+    [ $(( $(date +%s) - last_tick )) -gt 150 ] && reason="Mac bangun dari sleep"
+    [ "$offline" = 1 ] && reason="${reason:-Mac kembali online}"
+    net_now="$(net_signature)"
+    [ "$net_now" != "$net" ] && reason="${reason:-Mac pindah jaringan} (Wi-Fi: $(wifi_name))"
+    net="$net_now"; offline=0; last_tick=$(date +%s)
+    if [ -n "$reason" ]; then
+      log "$reason"
+      report_location "$reason"
+      lost_mode && take_webcam
+    fi
+
     lines="$(parse_updates "$resp")"
     while IFS=$'\t' read -r uid chat text; do
       [ -z "$uid" ] && continue
@@ -235,10 +258,12 @@ main() {
         log "pesan dari chat asing diabaikan: $chat"
       fi
     done <<< "$lines"
+    last_tick=$(date +%s)
 
     if lost_mode && [ "$(date +%s)" -ge "$next_lost" ]; then
       report_location "Laporan mode hilang"; take_webcam
       next_lost=$(( $(date +%s) + LOST_INTERVAL ))
+      last_tick=$(date +%s)
     fi
   done
 }
