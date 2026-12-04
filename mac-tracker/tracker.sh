@@ -23,7 +23,9 @@ log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG_FILE"; }
 # ---------- Telegram ----------
 tg() { # tg <method> [curl args...]
   local method="$1"; shift
-  curl -sS --max-time 70 "$API/$method" "$@"
+  local max=40
+  [ "$method" = sendPhoto ] && max=120
+  curl -sS --connect-timeout 10 --max-time "$max" "$API/$method" "$@"
 }
 send() { tg sendMessage --data-urlencode "chat_id=$CHAT_ID" --data-urlencode "text=$1" >/dev/null; }
 send_photo() { tg sendPhoto -F "chat_id=$CHAT_ID" -F "photo=@$1" --form-string "caption=$2" >/dev/null; }
@@ -87,6 +89,7 @@ precise_location() {
 
 report_location() { # report_location <judul>
   local info ip city region country loc lat="" lon="" org precise acc source
+  log "lapor: $1"
   precise="$(precise_location)"
 
   info="$(curl -sS --max-time 15 https://ipinfo.io/json 2>/dev/null)"
@@ -173,6 +176,16 @@ net_signature() {
   echo "$(wifi_name)|$(route -n get default 2>/dev/null | awk '/gateway:/{print $2}')"
 }
 
+# Penanda "wake" penuh terakhir (layar dibuka / Mac dibangunkan user), dari log daya macOS.
+# DarkWake (Power Nap) diabaikan. kern.waketime dipakai sebagai pemicu murah.
+update_wake_mark() {
+  local wt
+  wt="$(sysctl -n kern.waketime 2>/dev/null | sed -n 's/^{ *sec = \([0-9]*\).*/\1/p')"
+  if [ -n "$wt" ] && [ "$wt" = "$WAKETIME_SEEN" ]; then return; fi
+  WAKETIME_SEEN="$wt"
+  WAKE_MARK="$(pmset -g log 2>/dev/null | grep -E '^[0-9-]{10} [0-9:]{8} [+-][0-9]{4} Wake[[:space:]]' | tail -1 | cut -c1-25)"
+}
+
 lost_mode() { [ "$(cat "$STATE_FILE" 2>/dev/null)" = "lost" ]; }
 
 HELP="🛰️ Mac Tracker — $DEVICE_NAME
@@ -228,16 +241,20 @@ main() {
   local next_lost=$(( $(date +%s) + LOST_INTERVAL ))
   local last_tick net net_now offline=0 reason
   last_tick=$(date +%s); net="$(net_signature)"
+  local prev_wake; WAKETIME_SEEN=""; WAKE_MARK=""; update_wake_mark
 
   while true; do
     local resp lines uid chat text
-    if ! resp="$(tg getUpdates -d "offset=$offset" -d timeout=50)" || [ "${resp#*\"ok\":true}" = "$resp" ]; then
-      offline=1; sleep 10; continue
+    if ! resp="$(tg getUpdates -d "offset=$offset" -d timeout=25)" || [ "${resp#*\"ok\":true}" = "$resp" ]; then
+      [ "$offline" = 0 ] && log "koneksi ke Telegram terputus"
+      offline=1; sleep 5; continue
     fi
 
     # Deteksi kejadian penting: bangun dari sleep, kembali online, pindah jaringan
     reason=""
-    [ $(( $(date +%s) - last_tick )) -gt 150 ] && reason="Mac bangun dari sleep"
+    prev_wake="$WAKE_MARK"; update_wake_mark
+    [ -n "$WAKE_MARK" ] && [ "$WAKE_MARK" != "$prev_wake" ] && reason="Mac dibuka / bangun dari sleep"
+    [ -z "$reason" ] && [ $(( $(date +%s) - last_tick )) -gt 120 ] && reason="Mac bangun dari sleep"
     [ "$offline" = 1 ] && reason="${reason:-Mac kembali online}"
     net_now="$(net_signature)"
     [ "$net_now" != "$net" ] && reason="${reason:-Mac pindah jaringan} (Wi-Fi: $(wifi_name))"
