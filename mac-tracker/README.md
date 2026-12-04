@@ -8,7 +8,7 @@ Kalau MacBook hilang, kirim perintah dari HP untuk melihat lokasinya, memotret p
 1. Install **Telegram** di HP.
 2. Di MacBook, buka **Terminal** lalu jalankan:
    ```bash
-   git clone https://github.com/malfain/My-Ranch.git
+   git clone -b claude/nifty-cannon-rjhp0a https://github.com/malfain/My-Ranch.git
    cd My-Ranch/mac-tracker
    ./install.sh
    ```
