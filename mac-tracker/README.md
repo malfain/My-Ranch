@@ -15,13 +15,21 @@ Kalau MacBook hilang, kirim perintah dari HP untuk melihat lokasinya, memotret p
 3. Ikuti petunjuknya: buat bot di **@BotFather**, tempel token-nya, lalu tekan **START** di bot dari HP.
 4. Selesai. Bot langsung mengirim lokasi MacBook ke HP kamu.
 
+Saat instalasi akan muncul pertanyaan izin lokasi untuk **MacTrackerLocator**. Klik **Allow**. Izin ini yang membuat lokasi akurat.
+
 Opsional, untuk foto webcam: `brew install imagesnap`. Kalau macOS meminta izin Kamera atau Screen Recording, izinkan.
+
+### Update ke versi baru
+```bash
+cd My-Ranch && git pull && cd mac-tracker && ./install.sh
+```
+Pilih **Y** untuk memakai bot lama.
 
 ## Perintah dari HP
 
 | Perintah | Fungsi |
 |---|---|
-| `/lokasi` | Perkiraan lokasi (dari IP), titik di peta, IP publik, nama Wi-Fi, baterai |
+| `/lokasi` | Lokasi akurat (Location Services) + titik di peta, IP publik, nama Wi-Fi, baterai |
 | `/foto` | Foto dari webcam (memotret siapa pun yang memakai Mac) |
 | `/layar` | Screenshot layar |
 | `/bunyi` | Alarm keras + suara, volume maksimal |
@@ -38,7 +46,9 @@ Setiap kali MacBook menyala dan tersambung internet, bot otomatis mengirim notif
 - Token disimpan di `~/Library/Application Support/MacTracker/config` dengan izin `600`.
 
 ## Batasan (penting)
-- Lokasi berasal dari **alamat IP**, jadi akurasinya biasanya setingkat kota atau kecamatan, bukan alamat persis.
+- **Lokasi akurat** diambil dari Location Services macOS, yang menghitung posisi dari jaringan Wi-Fi di sekitar (seperti Find My), dengan akurasi sekitar 10–50 m. MacBook tidak punya chip GPS.
+  Syaratnya: **Wi-Fi menyala** (tidak harus tersambung), Location Services aktif, dan MacTrackerLocator diizinkan.
+- Kalau syarat itu tidak terpenuhi, tracker kembali memakai **lokasi dari IP** yang bisa meleset beberapa km. Pesan di Telegram selalu menyebut sumber lokasi dan alasannya.
 - Agen hanya bekerja saat Mac **menyala, sudah login, dan tersambung internet**. Kalau Mac di-reset atau di-install ulang, agen ikut hilang.
 - Karena itu, **tetap nyalakan Find My Mac** (System Settings → Apple ID → iCloud → Find My). Find My tetap bisa melacak Mac saat sleep atau offline dan mengunci Mac dengan Activation Lock. Mac Tracker melengkapi Find My, bukan menggantikannya.
 

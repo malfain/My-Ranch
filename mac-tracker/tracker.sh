@@ -64,25 +64,58 @@ wifi_name() {
 
 battery() { pmset -g batt 2>/dev/null | grep -Eo '[0-9]+%;[^;]*' | head -1; }
 
+LOCATOR_APP="$CONFIG_DIR/MacTrackerLocator.app"
+
+# Lokasi akurat lewat Location Services (Wi-Fi).
+# Output: "OK <lat> <lon> <akurasi>" atau "ERR <alasan>".
+precise_location() {
+  if [ ! -d "$LOCATOR_APP" ]; then echo "ERR helper lokasi belum terpasang (jalankan ulang install.sh)"; return; fi
+  local out="$CONFIG_DIR/location.txt" i res
+  rm -f "$out"
+  open -g -n "$LOCATOR_APP" --args --out "$out" --timeout 25 2>/dev/null
+  for i in $(seq 1 40); do [ -s "$out" ] && break; sleep 1; done
+  res="$(cat "$out" 2>/dev/null)"; rm -f "$out"
+  case "$res" in
+    OK\ *) echo "$res" ;;
+    ERR\ location_services_off) echo "ERR Location Services di Mac sedang mati" ;;
+    ERR\ permission_denied) echo "ERR izin lokasi untuk MacTrackerLocator ditolak" ;;
+    ERR\ timeout) echo "ERR tidak dapat sinyal lokasi (Wi-Fi mati?)" ;;
+    ERR\ *) echo "$res" ;;
+    *) echo "ERR helper lokasi tidak merespons" ;;
+  esac
+}
+
 report_location() { # report_location <judul>
-  local info ip city region country loc lat lon org
+  local info ip city region country loc lat="" lon="" org precise acc source
+  precise="$(precise_location)"
+
   info="$(curl -sS --max-time 15 https://ipinfo.io/json 2>/dev/null)"
   ip="$(json_field "$info" ip)"; city="$(json_field "$info" city)"
   region="$(json_field "$info" region)"; country="$(json_field "$info" country)"
-  loc="$(json_field "$info" loc)"; org="$(json_field "$info" org)"
-  lat="${loc%,*}"; lon="${loc#*,}"
+  org="$(json_field "$info" org)"
+
+  if [ "${precise%% *}" = "OK" ]; then
+    read -r _ lat lon acc <<< "$precise"
+    source="Location Services (Wi-Fi), akurasi ±${acc} m"
+  else
+    loc="$(json_field "$info" loc)"
+    if [ -n "$loc" ]; then lat="${loc%,*}"; lon="${loc#*,}"; fi
+    source="PERKIRAAN dari IP (bisa meleset beberapa km) — ${precise#ERR }"
+  fi
+
   local msg="📍 $1 — $DEVICE_NAME
 Waktu: $(date '+%d-%m-%Y %H:%M:%S')
-Perkiraan lokasi (dari IP): ${city:-?}, ${region:-?}, ${country:-?}
+Sumber lokasi: $source
+Area IP: ${city:-?}, ${region:-?}, ${country:-?}
 IP publik: ${ip:-?}
 Provider: ${org:-?}
 Wi-Fi: $(wifi_name)
 Baterai: $(battery)
 User aktif: $(stat -f%Su /dev/console 2>/dev/null)"
-  [ -n "$loc" ] && msg="$msg
+  [ -n "$lat" ] && msg="$msg
 Peta: https://maps.google.com/?q=$lat,$lon"
   send "$msg"
-  [ -n "$loc" ] && send_location "$lat" "$lon"
+  [ -n "$lat" ] && send_location "$lat" "$lon"
 }
 
 take_webcam() {
