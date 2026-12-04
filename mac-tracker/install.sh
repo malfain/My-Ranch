@@ -75,7 +75,7 @@ build_helper() {
   local app="$DIR/$name.app" hashfile new_hash old_hash keys="" k
   hashfile="$DIR/$(echo "$name" | sed 's/^MacTracker//' | tr '[:upper:]' '[:lower:]').sha256"
   new_hash="$(shasum -a 256 "$src" | cut -d' ' -f1)"
-  old_hash="$(cat "$hashfile" 2>/dev/null)"
+  old_hash="$(cat "$hashfile" 2>/dev/null || true)"
   if [ -x "$app/Contents/MacOS/$name" ] && { [ -z "$old_hash" ] || [ "$old_hash" = "$new_hash" ]; }; then
     echo "$name sudah terpasang dan tidak berubah — izinnya tetap berlaku."
     echo "$new_hash" > "$hashfile"
@@ -118,9 +118,9 @@ echo ">>> Mengecek lokasi akurat. Jika muncul pertanyaan izin lokasi untuk 'MacT
 echo "    (Jika tidak muncul dan gagal: System Settings → Privacy & Security → Location Services"
 echo "     → matikan lalu nyalakan lagi MacTrackerLocator, kemudian jalankan ./install.sh lagi)"
 rm -f "$DIR/location.txt"
-open -n "$APP" --args --out "$DIR/location.txt" --timeout 90
+open -n "$APP" --args --out "$DIR/location.txt" --timeout 90 || true
 for _ in $(seq 1 100); do [ -s "$DIR/location.txt" ] && break; sleep 1; done
-RES="$(cat "$DIR/location.txt" 2>/dev/null)"; rm -f "$DIR/location.txt"
+RES="$(cat "$DIR/location.txt" 2>/dev/null || true)"; rm -f "$DIR/location.txt"
 case "$RES" in
   OK\ *) set -- $RES; echo "✅ Lokasi akurat berhasil: $2, $3 (akurasi ±$4 m)";;
   "ERR permission_denied")
@@ -137,9 +137,9 @@ chmod 700 "$DIR/tracker.sh"
 echo
 echo ">>> Mengecek kamera. Jika muncul pertanyaan izin Kamera untuk 'MacTrackerCamera', klik ALLOW / OK."
 rm -f "$DIR/test.jpg" "$DIR/photo.status"
-open -n "$DIR/MacTrackerCamera.app" --args --photo "$DIR/test.jpg" --status "$DIR/photo.status" --timeout 90
+open -n "$DIR/MacTrackerCamera.app" --args --photo "$DIR/test.jpg" --status "$DIR/photo.status" --timeout 90 || true
 for _ in $(seq 1 100); do [ -s "$DIR/photo.status" ] && break; sleep 1; done
-CAM="$(cat "$DIR/photo.status" 2>/dev/null)"; rm -f "$DIR/photo.status"
+CAM="$(cat "$DIR/photo.status" 2>/dev/null || true)"; rm -f "$DIR/photo.status"
 if [ "$CAM" = "OK" ] && [ -s "$DIR/test.jpg" ]; then
   echo "✅ Kamera berhasil."
   curl -sS "https://api.telegram.org/bot$(. "$DIR/config"; echo "$BOT_TOKEN")/sendPhoto" \
