@@ -1,0 +1,213 @@
+#!/bin/bash
+# Mac Tracker — agen yang berjalan di MacBook dan dikendalikan dari HP lewat bot Telegram.
+# Dijalankan otomatis oleh launchd (lihat install.sh). Hanya merespons chat_id pemilik.
+
+CONFIG_DIR="${MACTRACKER_DIR:-$HOME/Library/Application Support/MacTracker}"
+CONFIG_FILE="$CONFIG_DIR/config"
+STATE_FILE="$CONFIG_DIR/state"
+LOG_FILE="$CONFIG_DIR/tracker.log"
+
+# shellcheck source=/dev/null
+[ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+if [ -z "$BOT_TOKEN" ] || [ -z "$CHAT_ID" ]; then
+  echo "Config belum lengkap: $CONFIG_FILE (jalankan install.sh)" >&2
+  exit 1
+fi
+
+API="https://api.telegram.org/bot$BOT_TOKEN"
+LOST_INTERVAL="${LOST_INTERVAL:-300}"   # detik antar laporan saat mode hilang
+DEVICE_NAME="$(scutil --get ComputerName 2>/dev/null || hostname)"
+
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG_FILE"; }
+
+# ---------- Telegram ----------
+tg() { # tg <method> [curl args...]
+  local method="$1"; shift
+  curl -sS --max-time 70 "$API/$method" "$@"
+}
+send() { tg sendMessage --data-urlencode "chat_id=$CHAT_ID" --data-urlencode "text=$1" >/dev/null; }
+send_photo() { tg sendPhoto -F "chat_id=$CHAT_ID" -F "photo=@$1" --form-string "caption=$2" >/dev/null; }
+send_location() {
+  tg sendLocation --data-urlencode "chat_id=$CHAT_ID" \
+    --data-urlencode "latitude=$1" --data-urlencode "longitude=$2" >/dev/null
+}
+
+# Ubah JSON getUpdates jadi baris "update_id<TAB>chat_id<TAB>teks" (pakai JavaScript bawaan macOS).
+parse_updates() {
+  /usr/bin/osascript -l JavaScript -e '
+function run(argv) {
+  var d; try { d = JSON.parse(argv[0]); } catch (e) { return ""; }
+  if (!d.ok || !d.result) return "";
+  return d.result.map(function (u) {
+    var m = u.message || u.edited_message || {};
+    var t = (m.text || "").replace(/[\t\r\n]+/g, " ");
+    return u.update_id + "\t" + ((m.chat && m.chat.id) || "") + "\t" + t;
+  }).join("\n");
+}' "$1"
+}
+
+# ---------- Info perangkat ----------
+json_field() { # json_field <json> <key>
+  /usr/bin/osascript -l JavaScript -e 'function run(a){try{var v=JSON.parse(a[0])[a[1]];return v==null?"":String(v)}catch(e){return ""}}' "$1" "$2"
+}
+
+wifi_name() {
+  local dev ssid
+  dev="$(networksetup -listallhardwareports 2>/dev/null | awk '/Wi-Fi|AirPort/{getline; print $2; exit}')"
+  [ -z "$dev" ] && dev=en0
+  ssid="$(networksetup -getairportnetwork "$dev" 2>/dev/null | sed -n 's/^Current Wi-Fi Network: //p')"
+  if [ -z "$ssid" ]; then
+    ssid="$(ipconfig getsummary "$dev" 2>/dev/null | awk -F ' SSID : ' '/ SSID : /{print $2; exit}')"
+  fi
+  echo "${ssid:-tidak diketahui}"
+}
+
+battery() { pmset -g batt 2>/dev/null | grep -Eo '[0-9]+%;[^;]*' | head -1; }
+
+report_location() { # report_location <judul>
+  local info ip city region country loc lat lon org
+  info="$(curl -sS --max-time 15 https://ipinfo.io/json 2>/dev/null)"
+  ip="$(json_field "$info" ip)"; city="$(json_field "$info" city)"
+  region="$(json_field "$info" region)"; country="$(json_field "$info" country)"
+  loc="$(json_field "$info" loc)"; org="$(json_field "$info" org)"
+  lat="${loc%,*}"; lon="${loc#*,}"
+  local msg="📍 $1 — $DEVICE_NAME
+Waktu: $(date '+%d-%m-%Y %H:%M:%S')
+Perkiraan lokasi (dari IP): ${city:-?}, ${region:-?}, ${country:-?}
+IP publik: ${ip:-?}
+Provider: ${org:-?}
+Wi-Fi: $(wifi_name)
+Baterai: $(battery)
+User aktif: $(stat -f%Su /dev/console 2>/dev/null)"
+  [ -n "$loc" ] && msg="$msg
+Peta: https://maps.google.com/?q=$lat,$lon"
+  send "$msg"
+  [ -n "$loc" ] && send_location "$lat" "$lon"
+}
+
+take_webcam() {
+  local f="$CONFIG_DIR/webcam.jpg" bin
+  rm -f "$f"
+  for bin in imagesnap /opt/homebrew/bin/imagesnap /usr/local/bin/imagesnap; do
+    if command -v "$bin" >/dev/null 2>&1; then
+      "$bin" -q -w 1.5 "$f" >/dev/null 2>&1
+      break
+    fi
+  done
+  if [ -s "$f" ]; then send_photo "$f" "📷 Webcam $DEVICE_NAME $(date '+%H:%M:%S')"
+  else send "⚠️ Foto webcam gagal. Pastikan 'imagesnap' terpasang (brew install imagesnap) dan izin Kamera diberikan."
+  fi
+  rm -f "$f"
+}
+
+take_screenshot() {
+  local f="$CONFIG_DIR/layar.jpg"
+  rm -f "$f"
+  screencapture -x -t jpg "$f" 2>/dev/null
+  if [ -s "$f" ]; then send_photo "$f" "🖥️ Layar $DEVICE_NAME $(date '+%H:%M:%S')"
+  else send "⚠️ Screenshot gagal. Beri izin 'Screen Recording' di System Settings → Privacy & Security."
+  fi
+  rm -f "$f"
+}
+
+play_alarm() {
+  osascript -e 'set volume output volume 100' -e 'set volume without output muted' 2>/dev/null
+  ( for _ in 1 2 3 4 5; do
+      afplay /System/Library/Sounds/Sosumi.aiff
+      say "MacBook ini dilacak. This MacBook is being tracked."
+    done ) >/dev/null 2>&1 &
+  send "🔊 Alarm dibunyikan di $DEVICE_NAME."
+}
+
+show_message() {
+  local text="$1"
+  [ -z "$text" ] && { send "Pakai: /pesan isi pesan"; return; }
+  osascript - "$text" >/dev/null 2>&1 <<'OSA' &
+on run argv
+  display dialog (item 1 of argv) with title "Pesan dari pemilik MacBook" buttons {"OK"} default button 1 with icon caution
+end run
+OSA
+  send "💬 Pesan ditampilkan di layar: $text"
+}
+
+lock_screen() {
+  pmset displaysleepnow
+  send "🔒 Layar dimatikan. Mac terkunci jika 'Require password' di Lock Screen diatur ke 'Immediately'."
+}
+
+lost_mode() { [ "$(cat "$STATE_FILE" 2>/dev/null)" = "lost" ]; }
+
+HELP="🛰️ Mac Tracker — $DEVICE_NAME
+/lokasi — kirim perkiraan lokasi, IP, Wi-Fi
+/foto — ambil foto webcam
+/layar — ambil screenshot
+/bunyi — bunyikan alarm keras
+/pesan <teks> — tampilkan pesan di layar Mac
+/kunci — matikan layar (kunci)
+/hilang — MODE HILANG: lapor lokasi + foto tiap $((LOST_INTERVAL / 60)) menit
+/aman — matikan mode hilang
+/status — info baterai & mode"
+
+handle() { # handle <teks>
+  local cmd="${1%% *}" arg=""
+  [ "$cmd" != "$1" ] && arg="${1#* }"
+  cmd="${cmd%%@*}"
+  log "perintah: $cmd"
+  case "$cmd" in
+    /start|/help|/bantuan) send "$HELP" ;;
+    /lokasi)  report_location "Lokasi" ;;
+    /foto)    take_webcam ;;
+    /layar)   take_screenshot ;;
+    /bunyi)   play_alarm ;;
+    /pesan)   show_message "$arg" ;;
+    /kunci)   lock_screen ;;
+    /hilang)  echo lost > "$STATE_FILE"; send "🚨 MODE HILANG aktif. Laporan tiap $((LOST_INTERVAL / 60)) menit. Kirim /aman untuk berhenti."
+              report_location "Mode hilang"; take_webcam ;;
+    /aman)    echo normal > "$STATE_FILE"; send "✅ Mode hilang dimatikan." ;;
+    /status)  local mode=normal; lost_mode && mode="HILANG"
+              send "ℹ️ $DEVICE_NAME aktif
+Mode: $mode
+Baterai: $(battery)
+Wi-Fi: $(wifi_name)
+Nyala sejak: $(uptime | sed 's/.*up \([^,]*\),.*/\1/')" ;;
+    *) send "Perintah tidak dikenal. Ketik /help" ;;
+  esac
+}
+
+# ---------- Loop utama ----------
+main() {
+  log "agen mulai"
+  # tunggu internet tersedia
+  until tg getMe >/dev/null 2>&1; do sleep 15; done
+
+  # lewati pesan lama agar perintah basi tidak dijalankan ulang
+  local offset=0 last
+  last="$(parse_updates "$(tg getUpdates -d offset=-1)" | tail -1 | cut -f1)"
+  [ -n "$last" ] && offset=$((last + 1))
+
+  report_location "MacBook menyala / online"
+  lost_mode && take_webcam
+  local next_lost=$(( $(date +%s) + LOST_INTERVAL ))
+
+  while true; do
+    local resp lines uid chat text
+    resp="$(tg getUpdates -d "offset=$offset" -d timeout=50)" || { sleep 10; continue; }
+    lines="$(parse_updates "$resp")"
+    while IFS=$'\t' read -r uid chat text; do
+      [ -z "$uid" ] && continue
+      offset=$((uid + 1))
+      if [ "$chat" = "$CHAT_ID" ]; then
+        handle "$text"
+      else
+        log "pesan dari chat asing diabaikan: $chat"
+      fi
+    done <<< "$lines"
+
+    if lost_mode && [ "$(date +%s)" -ge "$next_lost" ]; then
+      report_location "Laporan mode hilang"; take_webcam
+      next_lost=$(( $(date +%s) + LOST_INTERVAL ))
+    fi
+  done
+}
+
+main
