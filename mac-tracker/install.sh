@@ -67,6 +67,13 @@ if ! xcode-select -p >/dev/null 2>&1; then
   xcode-select --install 2>/dev/null || true
   exit 1
 fi
+# Bangun ulang HANYA jika kode helper berubah. Membangun ulang mengubah tanda tangan
+# aplikasi, dan macOS lalu menganggap izin lokasi lama tidak berlaku.
+SRC_HASH="$(shasum -a 256 "$SRC/locator/main.swift" | cut -d' ' -f1)"
+OLD_HASH="$(cat "$DIR/locator.sha256" 2>/dev/null)"
+if [ -x "$APP/Contents/MacOS/MacTrackerLocator" ] && { [ -z "$OLD_HASH" ] || [ "$OLD_HASH" = "$SRC_HASH" ]; }; then
+echo "Helper lokasi sudah terpasang dan tidak berubah — izin lokasi tetap berlaku."
+else
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O "$SRC/locator/main.swift" -o "$APP/Contents/MacOS/MacTrackerLocator"
@@ -90,16 +97,24 @@ cat > "$APP/Contents/Info.plist" <<IP
 </plist>
 IP
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+fi
+echo "$SRC_HASH" > "$DIR/locator.sha256"
 
 echo
-echo ">>> Akan muncul pertanyaan izin lokasi untuk 'MacTrackerLocator'. Klik ALLOW / IZINKAN."
-echo "    (Kalau tidak muncul: System Settings → Privacy & Security → Location Services → nyalakan MacTrackerLocator)"
+echo ">>> Mengecek lokasi akurat. Jika muncul pertanyaan izin lokasi untuk 'MacTrackerLocator', klik ALLOW."
+echo "    (Jika tidak muncul dan gagal: System Settings → Privacy & Security → Location Services"
+echo "     → matikan lalu nyalakan lagi MacTrackerLocator, kemudian jalankan ./install.sh lagi)"
 rm -f "$DIR/location.txt"
 open -n "$APP" --args --out "$DIR/location.txt" --timeout 90
 for _ in $(seq 1 100); do [ -s "$DIR/location.txt" ] && break; sleep 1; done
 RES="$(cat "$DIR/location.txt" 2>/dev/null)"; rm -f "$DIR/location.txt"
 case "$RES" in
   OK\ *) set -- $RES; echo "✅ Lokasi akurat berhasil: $2, $3 (akurasi ±$4 m)";;
+  "ERR permission_denied")
+     echo "⚠️  Izin lokasi untuk MacTrackerLocator DITOLAK / belum aktif."
+     echo "    Buka System Settings → Privacy & Security → Location Services,"
+     echo "    nyalakan MacTrackerLocator (jika sudah nyala: matikan lalu nyalakan lagi), lalu ./install.sh lagi."
+     open "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices" 2>/dev/null || true;;
   *) echo "⚠️  Lokasi akurat belum berhasil ($RES). Pastikan Wi-Fi menyala, Location Services aktif,"
      echo "    dan MacTrackerLocator diizinkan. Sementara itu tracker memakai lokasi dari IP.";;
 esac
