@@ -35,17 +35,22 @@ Pilih **Y** untuk memakai bot lama.
 | `/bunyi` | Alarm keras + suara, volume maksimal |
 | `/pesan <teks>` | Tampilkan pesan di layar Mac, misalnya nomor HP kamu |
 | `/kunci` | Matikan layar (kunci) |
+| `/fotoon` / `/fotooff` | Nyalakan / matikan foto otomatis setiap Mac dibuka |
 | `/hilang` | **Mode hilang**: kirim lokasi + foto otomatis tiap 5 menit |
 | `/aman` | Matikan mode hilang |
 | `/status` | Status baterai, Wi-Fi, mode |
 
-Bot otomatis mengirim **lokasi + foto webcam** ke HP kamu, tanpa perlu diminta, setiap kali:
+Bot otomatis mengirim **lokasi** ke HP kamu, tanpa perlu diminta, setiap kali:
 - MacBook menyala atau login
 - MacBook bangun dari sleep (layar dibuka)
 - MacBook kembali online setelah sempat tanpa internet
 - MacBook pindah ke jaringan Wi-Fi lain
 
-Lampu kamera akan menyala sebentar saat foto diambil. Kalau tidak mau foto di laporan otomatis, tambahkan `PHOTO_ON_EVENT=0` ke `~/Library/Application Support/MacTracker/config`.
+**Foto otomatis bisa dinyalakan/dimatikan dari HP** (default: mati):
+- `/fotoon`: setiap laporan otomatis juga disertai foto webcam
+- `/fotooff`: laporan otomatis hanya berisi lokasi
+
+Foto tetap bisa diminta kapan saja dengan `/foto`, dan selalu dikirim di mode `/hilang`. Lampu kamera menyala sebentar saat foto diambil.
 
 ## Keamanan
 - Bot hanya merespons akun Telegram kamu (chat ID yang tercatat saat instalasi). Pesan dari orang lain diabaikan.

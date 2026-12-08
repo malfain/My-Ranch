@@ -122,7 +122,10 @@ Peta: https://maps.google.com/?q=$lat,$lon"
 }
 
 CAMERA_APP="$CONFIG_DIR/MacTrackerCamera.app"
-PHOTO_ON_EVENT="${PHOTO_ON_EVENT:-1}"   # 1 = sertakan foto webcam di setiap laporan otomatis
+PHOTO_FILE="$CONFIG_DIR/photo_auto"   # isi "on"/"off"; diatur dari HP dengan /fotoon dan /fotooff
+
+# Foto otomatis di laporan (buka layar, online, pindah Wi-Fi). Default: mati.
+photo_auto() { [ "$(cat "$PHOTO_FILE" 2>/dev/null)" = "on" ]; }
 
 take_webcam() {
   local f="$CONFIG_DIR/webcam.jpg" st="$CONFIG_DIR/photo.status" res="" bin
@@ -208,6 +211,8 @@ HELP="🛰️ Mac Tracker — $DEVICE_NAME
 /bunyi — bunyikan alarm keras
 /pesan <teks> — tampilkan pesan di layar Mac
 /kunci — matikan layar (kunci)
+/fotoon — foto otomatis tiap Mac dibuka: NYALA
+/fotooff — foto otomatis tiap Mac dibuka: MATI
 /hilang — MODE HILANG: lapor lokasi + foto tiap $((LOST_INTERVAL / 60)) menit
 /aman — matikan mode hilang
 /status — info baterai & mode"
@@ -228,14 +233,33 @@ handle() { # handle <teks>
     /hilang)  echo lost > "$STATE_FILE"; send "🚨 MODE HILANG aktif. Laporan tiap $((LOST_INTERVAL / 60)) menit. Kirim /aman untuk berhenti."
               report_location "Mode hilang"; take_webcam ;;
     /aman)    echo normal > "$STATE_FILE"; send "✅ Mode hilang dimatikan." ;;
-    /status)  local mode=normal; lost_mode && mode="HILANG"
+    /fotoon)  echo on > "$PHOTO_FILE"; send "📷 Foto otomatis NYALA: foto webcam dikirim setiap Mac dibuka, kembali online, atau pindah Wi-Fi. Kirim /fotooff untuk mematikan." ;;
+    /fotooff) echo off > "$PHOTO_FILE"; send "📷 Foto otomatis MATI: laporan otomatis hanya berisi lokasi. Foto tetap bisa diminta dengan /foto, dan tetap dikirim di mode /hilang. Kirim /fotoon untuk menyalakan." ;;
+    /status)  local mode=normal foto=MATI; lost_mode && mode="HILANG"; photo_auto && foto=NYALA
               send "ℹ️ $DEVICE_NAME aktif
 Mode: $mode
+Foto otomatis: $foto
 Baterai: $(battery)
 Wi-Fi: $(wifi_name)
 Nyala sejak: $(uptime | sed 's/.*up \([^,]*\),.*/\1/')" ;;
     *) send "Perintah tidak dikenal. Ketik /help" ;;
   esac
+}
+
+# Daftarkan perintah ke menu "/" di Telegram supaya tinggal diketuk dari HP.
+register_commands() {
+  tg setMyCommands --data-urlencode 'commands=[
+{"command":"lokasi","description":"Lokasi MacBook sekarang"},
+{"command":"foto","description":"Ambil foto webcam"},
+{"command":"fotoon","description":"Foto otomatis tiap Mac dibuka: nyala"},
+{"command":"fotooff","description":"Foto otomatis tiap Mac dibuka: mati"},
+{"command":"hilang","description":"Mode hilang: lapor tiap 5 menit"},
+{"command":"aman","description":"Matikan mode hilang"},
+{"command":"bunyi","description":"Bunyikan alarm"},
+{"command":"pesan","description":"Tampilkan pesan di layar Mac"},
+{"command":"kunci","description":"Kunci layar"},
+{"command":"layar","description":"Screenshot layar"},
+{"command":"status","description":"Status baterai, Wi-Fi, mode"}]' >/dev/null 2>&1
 }
 
 # ---------- Loop utama ----------
@@ -249,8 +273,9 @@ main() {
   last="$(parse_updates "$(tg getUpdates -d offset=-1)" | tail -1 | cut -f1)"
   [ -n "$last" ] && offset=$((last + 1))
 
+  register_commands
   report_location "MacBook menyala / online"
-  { [ "$PHOTO_ON_EVENT" = 1 ] || lost_mode; } && take_webcam
+  { photo_auto || lost_mode; } && take_webcam
   local next_lost=$(( $(date +%s) + LOST_INTERVAL ))
   local last_tick net net_now offline=0 reason
   last_tick=$(date +%s); net="$(net_signature)"
@@ -275,7 +300,7 @@ main() {
     if [ -n "$reason" ]; then
       log "$reason"
       report_location "$reason"
-      { [ "$PHOTO_ON_EVENT" = 1 ] || lost_mode; } && take_webcam
+      { photo_auto || lost_mode; } && take_webcam
     fi
 
     lines="$(parse_updates "$resp")"
